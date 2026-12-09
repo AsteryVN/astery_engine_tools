@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // Tool is a discovered runtime tool.
@@ -19,8 +20,10 @@ type Tool struct {
 	Version string // best-effort parsed from `<tool> -version`
 }
 
-// Manager owns tool discovery + (future) provisioning.
+// Manager owns tool discovery + (future) provisioning. Safe for concurrent
+// use — executors call Locate from parallel job goroutines.
 type Manager struct {
+	mu    sync.Mutex
 	cache map[string]Tool
 }
 
@@ -31,7 +34,12 @@ func New() *Manager {
 
 // Locate returns the tool by id, discovering it if needed. MVP supports
 // "ffmpeg" only. Returns ErrNotFound when the tool isn't on PATH.
+//
+// The lock is held across discovery so concurrent first calls run a single
+// probe instead of racing to fill the cache.
 func (m *Manager) Locate(ctx context.Context, id string) (Tool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if t, ok := m.cache[id]; ok {
 		return t, nil
 	}
